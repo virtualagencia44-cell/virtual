@@ -1,0 +1,1077 @@
+
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="A web application that simulates a betting terminal for the Argentinian Quiniela lottery. It allows users to place bets, generate and print tickets, and view sales and winnings reports." />
+    <title>Quiniela Argentina Terminal</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+      @media print {
+        body * {
+          visibility: hidden;
+        }
+        #printable-ticket, #printable-ticket * {
+          visibility: visible;
+        }
+        #printable-ticket {
+          position: absolute;
+          left: 0;
+          top: 0;
+          width: 100%;
+        }
+      }
+    </style>
+  <script type="importmap">
+{
+  "imports": {
+    "react-dom/": "https://aistudiocdn.com/react-dom@^19.2.0/",
+    "react/": "https://aistudiocdn.com/react@^19.2.0/",
+    "react": "https://aistudiocdn.com/react@^19.2.0"
+  }
+}
+</script>
+<link rel="stylesheet" href="/index.css">
+</head>
+  <body class="bg-gray-100">
+    <div id="root"></div>
+    
+    <!-- React and ReactDOM -->
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    
+    <!-- Babel Standalone for JSX/TSX Transpilation -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <script type="text/babel" data-presets="react,typescript">
+      // --- START OF COMBINED APPLICATION CODE ---
+
+      // Global React hooks for convenience
+      const { useState, useEffect, useMemo, useRef, useCallback, createContext, useContext } = React;
+
+      // --- From types.ts ---
+      var BetType;
+      (function (BetType) {
+          BetType["QUINIELA"] = "Quiniela";
+          BetType["REDOBLONA"] = "Redoblona";
+      })(BetType || (BetType = {}));
+
+      // --- From utils/formatters.ts ---
+      const formatCurrency = (amount) => {
+          return new Intl.NumberFormat('es-AR', {
+              style: 'currency',
+              currency: 'ARS',
+          }).format(amount);
+      };
+      const formatFullDate = (date) => {
+          return new Intl.DateTimeFormat('es-AR', {
+              dateStyle: 'full',
+          }).format(date);
+      };
+      const formatDateShort = (date) => {
+          return new Intl.DateTimeFormat('es-AR', {
+              day: '2-digit',
+              month: '2-digit',
+              year: 'numeric'
+          }).format(date);
+      };
+      const formatTime = (date) => {
+          return date.toLocaleTimeString('es-AR', {
+              hour: '2-digit',
+              minute: '2-digit',
+              second: '2-digit',
+          });
+      };
+      const formatTicketNumber = (id) => {
+          return id.toString().padStart(4, '0');
+      }
+      const formatBetNumber = (number) => {
+          if (number.length === 3) return `*${number}`;
+          if (number.length === 2) return `**${number}`;
+          return number;
+      }
+      
+      // --- From constants.ts ---
+      const LOTTERIES = [
+        { id: 'NAC', name: 'Nacional' },
+        { id: 'PRO', name: 'Provincia' },
+        { id: 'CHA', name: 'Chaco' },
+        { id: 'NQN', name: 'Neuquén' },
+        { id: 'RIO', name: 'Río Negro' },
+        { id: 'SAN', name: 'Santiago' },
+        { id: 'JUJ', name: 'Jujuy' },
+        { id: 'FOR', name: 'Formosa' },
+        { id: 'MZA', name: 'Mendoza' },
+        { id: 'CTE', name: 'Corrientes' },
+        { id: 'SFE', name: 'Santa Fe' },
+        { id: 'COR', name: 'Córdoba' },
+        { id: 'MIS', name: 'Misiones' },
+        { id: 'TUC', name: 'Tucumán' },
+        { id: 'SAL', name: 'Salta' },
+        { id: 'ORO', name: 'Oro' },
+      ];
+      const DRAW_TIMES = [
+        { time: '10:15', name: 'La Previa' },
+        { time: '12:00', name: 'La Primera' },
+        { time: '15:00', name: 'Matutina' },
+        { time: '18:00', name: 'Vespertina' },
+        { time: '21:00', name: 'Nocturna' },
+      ];
+      const BASE_DRAW_NUMBER = 51594;
+      const generateWinners = (lotteryId, drawTime, date) => {
+          const winners = [];
+          for (let i = 1; i <= 20; i++) {
+              const number = Math.floor(Math.random() * 10000).toString().padStart(4, '0');
+              winners.push({
+                  lotteryId,
+                  drawTime,
+                  date,
+                  position: i,
+                  number: number,
+              });
+          }
+          return winners;
+      };
+      const generateDynamicWinningNumbers = (now) => {
+          const allWinners = [];
+          const dateString = now.toISOString().split('T')[0];
+          const currentTimeString = now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+          DRAW_TIMES.forEach(draw => {
+              if (currentTimeString >= draw.time) {
+                  allWinners.push(...generateWinners('NAC', draw.time, dateString));
+                  allWinners.push(...generateWinners('PRO', draw.time, dateString));
+                  if (draw.time >= '15:00') {
+                      allWinners.push(...generateWinners('SFE', draw.time, dateString));
+                  }
+              }
+          });
+          return allWinners;
+      };
+
+      // --- From hooks/useClock.ts ---
+      const useClock = () => {
+        const [time, setTime] = useState(new Date());
+        useEffect(() => {
+          const timerId = setInterval(() => {
+            setTime(new Date());
+          }, 1000);
+          return () => {
+            clearInterval(timerId);
+          };
+        }, []);
+        return time;
+      };
+
+      // --- From hooks/useLocalStorage.ts ---
+      function useLocalStorage(key, initialValue) {
+        const getValue = useCallback(() => {
+            const savedValue = JSON.parse(localStorage.getItem(key) || 'null');
+            if (savedValue !== null) {
+                if(Array.isArray(savedValue)) {
+                    return savedValue.map(item => {
+                        if(item.createdAt) item.createdAt = new Date(item.createdAt);
+                        return item;
+                    });
+                }
+                return savedValue;
+            }
+            return initialValue instanceof Function ? initialValue() : initialValue;
+        }, [key, initialValue]);
+
+        const [value, setValue] = useState(getValue);
+
+        useEffect(() => {
+          localStorage.setItem(key, JSON.stringify(value));
+        }, [key, value]);
+
+        return [value, setValue];
+      }
+      
+      // --- From context/AppContext.tsx ---
+      const AppContext = createContext(undefined);
+
+      const AppProvider = ({ children }) => {
+        const [tickets, setTickets] = useLocalStorage('quiniela_tickets', []);
+        const [winningNumbers, setWinningNumbers] = useState(() => generateDynamicWinningNumbers(new Date()));
+
+        useEffect(() => {
+          const intervalId = setInterval(() => {
+              setWinningNumbers(generateDynamicWinningNumbers(new Date()));
+          }, 30000); 
+          return () => clearInterval(intervalId);
+        }, []);
+
+        const getNextTicketId = useCallback(() => {
+          if (tickets.length === 0) return 5970;
+          return Math.max(...tickets.map(t => t.id)) + 1;
+        }, [tickets]);
+
+        const calculateWinnings = useCallback((bet, selectedLotteries) => {
+          let winnings = 0;
+          const betDate = new Date().toISOString().split('T')[0];
+
+          Object.entries(selectedLotteries).forEach(([drawTime, lotteryIds]) => {
+            lotteryIds.forEach(lotteryId => {
+              const winningEntry = winningNumbers.find(wn => 
+                  wn.date.startsWith(betDate.substring(0,4)) &&
+                  wn.lotteryId === lotteryId &&
+                  wn.drawTime === drawTime &&
+                  (bet.number.endsWith(wn.number.slice(-bet.number.length))) &&
+                  (bet.position.includes('-') ? (
+                      parseInt(wn.position.toString()) >= parseInt(bet.position.split('-')[0]) &&
+                      parseInt(wn.position.toString()) <= parseInt(bet.position.split('-')[1])
+                  ) : wn.position === parseInt(bet.position))
+              );
+              if (winningEntry) {
+                if (bet.number.length === 2) winnings += bet.amount * 7;
+                if (bet.number.length === 3) winnings += bet.amount * 60;
+                if (bet.number.length === 4) winnings += bet.amount * 350;
+              }
+            });
+          });
+          return winnings;
+        }, [winningNumbers]);
+
+        const addTicket = useCallback((bets, selectedLotteries) => {
+          const totalAmount = bets.reduce((sum, bet) => sum + bet.amount, 0) * Object.values(selectedLotteries).flat().length;
+          let totalWinnings = 0;
+          bets.forEach(bet => {
+              totalWinnings += calculateWinnings(bet, selectedLotteries);
+          });
+
+          const newTicket = {
+            id: getNextTicketId(),
+            createdAt: new Date(),
+            bets,
+            selectedLotteries,
+            totalAmount,
+            isVoid: false,
+            isPaid: false,
+            winnings: totalWinnings,
+          };
+          setTickets(prevTickets => [...prevTickets, newTicket]);
+          return newTicket;
+        }, [calculateWinnings, getNextTicketId, setTickets]);
+
+        const deleteTicket = useCallback((ticketId) => {
+          setTickets(prevTickets =>
+            prevTickets.filter(ticket => ticket.id !== ticketId)
+          );
+        }, [setTickets]);
+        
+        const getLastTicketBets = useCallback(() => {
+          if (tickets.length === 0) return [];
+          const lastValidTicket = [...tickets].reverse().find(t => !t.isVoid);
+          return lastValidTicket ? lastValidTicket.bets : [];
+        }, [tickets]);
+
+        const value = useMemo(() => ({
+          tickets,
+          winningNumbers,
+          addTicket,
+          deleteTicket,
+          getLastTicketBets
+        }), [tickets, winningNumbers, addTicket, deleteTicket, getLastTicketBets]);
+
+        return (
+          <AppContext.Provider value={value}>
+            {children}
+          </AppContext.Provider>
+        );
+      };
+
+      const useAppContext = () => {
+        const context = useContext(AppContext);
+        if (context === undefined) {
+          throw new Error('useAppContext must be used within an AppProvider');
+        }
+        return context;
+      };
+      
+      // --- From components/icons ---
+      const PrintIcon = () => (
+        <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
+        </svg>
+      );
+      const TrashIcon = () => (
+        <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+        </svg>
+      );
+      const RepeatIcon = () => (
+          <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h5M20 20v-5h-5" />
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 4L8.121 15.879a3 3 0 00-4.242 0L4 16m16-12h-5m5 0v5" />
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 20l11.879-11.879a3 3 0 014.242 0L20 8m-16 12h5m-5 0v-5" />
+          </svg>
+      );
+      
+      // --- From components/TicketModal.tsx ---
+      const TicketModal = ({ ticket, onClose }) => {
+        const handlePrint = () => {
+          window.print();
+        };
+        const getDrawName = (time) => {
+          const draw = DRAW_TIMES.find(dt => dt.time === time);
+          return draw ? draw.name : time;
+        };
+        const allLotteries = [...new Set(Object.values(ticket.selectedLotteries).flat())].join(', ');
+        const allDraws = Object.keys(ticket.selectedLotteries).map(time => getDrawName(time)).join(', ');
+        return (
+          <div className="fixed inset-0 bg-black bg-opacity-50 flex justify-center items-center z-50 print:bg-transparent print:items-start">
+            <div className="bg-white rounded-lg shadow-xl w-full max-w-sm p-4 print:shadow-none print:rounded-none print:p-0">
+              <div id="printable-ticket" className="font-mono text-xs text-black bg-white p-2">
+                  <div className="text-center border-b border-dashed border-black pb-2 mb-2">
+                      <h2 className="font-bold text-sm">QUINIELA AGENCIA</h2>
+                      <p>Ticket: {formatTicketNumber(ticket.id)}</p>
+                      <p>Fecha: {formatDateShort(ticket.createdAt)} {formatTime(ticket.createdAt)}</p>
+                  </div>
+                  <div className="mb-2">
+                      <p><span className="font-bold">Loterias:</span> {allLotteries}</p>
+                      <p><span className="font-bold">Sorteos:</span> {allDraws}</p>
+                  </div>
+                  <table className="w-full border-collapse">
+                      <thead>
+                          <tr className="border-t border-b border-dashed border-black text-black">
+                              <th className="text-left p-1">Num</th>
+                              <th className="text-left p-1">Pos</th>
+                              <th className="text-right p-1">Importe</th>
+                          </tr>
+                      </thead>
+                      <tbody>
+                          {ticket.bets.map(bet => (
+                              <tr key={bet.id} className="text-black">
+                                  <td className="p-1">{formatBetNumber(bet.number)}</td>
+                                  <td className="p-1">{bet.position}</td>
+                                  <td className="text-right p-1">{bet.amount.toFixed(2)}</td>
+                              </tr>
+                          ))}
+                      </tbody>
+                  </table>
+                  <div className="border-t border-dashed border-black mt-2 pt-2 text-right">
+                      <p className="font-bold text-sm">TOTAL: {formatCurrency(ticket.totalAmount)}</p>
+                  </div>
+                   <div className="text-center mt-2 pt-2 border-t border-dashed border-black">
+                      <p>SUERTE!</p>
+                  </div>
+              </div>
+              <div className="mt-4 flex justify-end gap-2 print:hidden">
+                  <button onClick={onClose} className="px-4 py-2 bg-gray-300 rounded-md hover:bg-gray-400">Cerrar</button>
+                  <button onClick={handlePrint} className="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700">Imprimir</button>
+              </div>
+            </div>
+          </div>
+        );
+      };
+      
+      // --- From components/BettingPage.tsx ---
+      const BettingPage = () => {
+        const { addTicket, getLastTicketBets } = useAppContext();
+        const currentTime = useClock();
+        const [selectedLotteries, setSelectedLotteries] = useState({});
+        const [currentBets, setCurrentBets] = useState([]);
+        const [betType, setBetType] = useState(BetType.QUINIELA);
+        const [number, setNumber] = useState('');
+        const [position, setPosition] = useState('');
+        const [amount, setAmount] = useState('');
+        const [isRedoblonaOutside, setIsRedoblonaOutside] = useState(false);
+        const [generatedTicket, setGeneratedTicket] = useState(null);
+        const numberInputRef = useRef(null);
+        const positionInputRef = useRef(null);
+        const amountInputRef = useRef(null);
+        
+        const handleLotteryToggle = (time, id) => {
+          setSelectedLotteries(prev => {
+            const newSelection = { ...prev };
+            const timeSelection = newSelection[time] || [];
+            if (timeSelection.includes(id)) {
+              newSelection[time] = timeSelection.filter(lId => lId !== id);
+            } else {
+              newSelection[time] = [...timeSelection, id];
+            }
+            if (newSelection[time].length === 0) {
+              delete newSelection[time];
+            }
+            return newSelection;
+          });
+        };
+        
+        const handleSelectAllForTime = (time) => {
+          setSelectedLotteries(prev => {
+            const newSelection = { ...prev };
+            const allIds = LOTTERIES.map(l => l.id);
+            if (newSelection[time]?.length === allIds.length) {
+               delete newSelection[time];
+            } else {
+              newSelection[time] = allIds;
+            }
+            return newSelection;
+          });
+        };
+        
+        const handleSelectAllForLottery = (id) => {
+           setSelectedLotteries(prev => {
+              const newSelection = { ...prev };
+              const allTimes = DRAW_TIMES.map(t => t.time);
+              const isAllSelected = allTimes.every(time => newSelection[time]?.includes(id));
+              allTimes.forEach(time => {
+                  const timeSelection = newSelection[time] ? [...newSelection[time]] : [];
+                  if (isAllSelected) {
+                      newSelection[time] = timeSelection.filter(lId => lId !== id);
+                  } else {
+                      if (!timeSelection.includes(id)) {
+                          newSelection[time] = [...timeSelection, id];
+                      }
+                  }
+                  if (newSelection[time]?.length === 0) {
+                      delete newSelection[time];
+                  }
+              });
+              return newSelection;
+          });
+        };
+        
+        const clearBetForm = useCallback(() => {
+          setNumber('');
+          setPosition('');
+          setAmount('');
+          setIsRedoblonaOutside(false);
+          numberInputRef.current?.focus();
+        }, []);
+        
+        const handleAddBet = useCallback(() => {
+          const parsedAmount = parseFloat(amount);
+          if (!number || !position || !amount || isNaN(parsedAmount) || parsedAmount <= 0) {
+            alert("Por favor, complete todos los campos de la apuesta con valores válidos.");
+            return;
+          }
+          const newBet = {
+            id: crypto.randomUUID(),
+            type: betType,
+            number,
+            position,
+            amount: parsedAmount,
+            isRedoblonaOutside: betType === BetType.REDOBLONA ? isRedoblonaOutside : undefined,
+          };
+          setCurrentBets(prev => [...prev, newBet]);
+          clearBetForm();
+        }, [number, position, amount, betType, isRedoblonaOutside, clearBetForm]);
+        
+        const handleKeyDown = (e) => {
+          if (e.key === 'Enter' || e.key === 'Tab') {
+              e.preventDefault();
+              if (e.currentTarget === numberInputRef.current) {
+                  positionInputRef.current?.focus();
+              } else if (e.currentTarget === positionInputRef.current) {
+                  amountInputRef.current?.focus();
+              } else if (e.currentTarget === amountInputRef.current) {
+                  handleAddBet();
+              }
+          }
+        };
+        
+        const handleFinalize = () => {
+          if (currentBets.length === 0) {
+            alert("No hay apuestas para finalizar.");
+            return;
+          }
+          if (Object.keys(selectedLotteries).length === 0) {
+            alert("Seleccione al menos una lotería.");
+            return;
+          }
+          const ticket = addTicket(currentBets, selectedLotteries);
+          setGeneratedTicket(ticket);
+          setCurrentBets([]);
+          setSelectedLotteries({});
+          clearBetForm();
+        };
+        
+        const handleRepeatLast = () => {
+          const lastBets = getLastTicketBets();
+          if (lastBets.length > 0) {
+              setCurrentBets(lastBets);
+          } else {
+              alert("No hay jugadas anteriores para repetir.");
+          }
+        };
+        
+        const totalLotteriesSelected = Object.values(selectedLotteries).flat().length;
+        const subtotal = currentBets.reduce((sum, bet) => sum + bet.amount, 0);
+        const totalAmount = subtotal * totalLotteriesSelected;
+        
+        return (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            {generatedTicket && <TicketModal ticket={generatedTicket} onClose={() => setGeneratedTicket(null)} />}
+            <div className="lg:col-span-2 bg-white p-4 rounded-lg shadow-md">
+              <h2 className="text-xl font-bold mb-3 border-b pb-2">Selección de Sorteo/Loterías</h2>
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm text-center border-collapse">
+                  <thead>
+                    <tr className="bg-gray-200">
+                      <th className="p-2 border text-black">Hora</th>
+                      {LOTTERIES.map(l => (
+                        <th key={l.id} className="p-2 border">
+                          <button onClick={() => handleSelectAllForLottery(l.id)} className="font-bold text-black hover:text-blue-700">{l.id}</button>
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {DRAW_TIMES.map(t => {
+                      const [hours, minutes] = t.time.split(':').map(Number);
+                      const drawDateTime = new Date(currentTime);
+                      drawDateTime.setHours(hours, minutes, 0, 0);
+                      const isPast = currentTime > drawDateTime;
+                      return (
+                          <tr key={t.time} className={`transition-colors ${isPast ? 'text-gray-400 line-through' : 'hover:bg-blue-50'}`}>
+                          <td className="p-2 border font-mono">
+                            <button
+                              onClick={() => handleSelectAllForTime(t.time)}
+                              className={`font-bold w-full ${isPast ? 'cursor-not-allowed' : 'text-black hover:text-blue-700'}`}
+                              disabled={isPast}
+                            >
+                              {t.time}
+                            </button>
+                          </td>
+                          {LOTTERIES.map(l => (
+                            <td key={`${t.time}-${l.id}`} className="p-2 border">
+                              <div className="relative flex justify-center items-center h-5 w-5 mx-auto">
+                                  <input
+                                    type="checkbox"
+                                    className={`h-5 w-5 accent-blue-600 ${isPast ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}`}
+                                    checked={selectedLotteries[t.time]?.includes(l.id) || false}
+                                    onChange={() => handleLotteryToggle(t.time, l.id)}
+                                    disabled={isPast}
+                                  />
+                                  {isPast && (
+                                      <svg
+                                          className="absolute h-5 w-5 text-red-600 pointer-events-none"
+                                          fill="none"
+                                          viewBox="0 0 24 24"
+                                          stroke="currentColor"
+                                          strokeWidth="3"
+                                          aria-hidden="true"
+                                      >
+                                          <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                                      </svg>
+                                  )}
+                              </div>
+                            </td>
+                          ))}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+            <div className="bg-white p-4 rounded-lg shadow-md flex flex-col">
+              <h2 className="text-xl font-bold mb-3 border-b pb-2">Jugadas</h2>
+              <div className="flex border rounded-md mb-4 bg-gray-100 p-1">
+                  <button onClick={() => setBetType(BetType.QUINIELA)} className={`flex-1 py-2 rounded-md transition ${betType === BetType.QUINIELA ? 'bg-blue-600 text-white shadow' : 'hover:bg-gray-200'}`}>Quiniela</button>
+                  <button onClick={() => setBetType(BetType.REDOBLONA)} className={`flex-1 py-2 rounded-md transition ${betType === BetType.REDOBLONA ? 'bg-blue-600 text-white shadow' : 'hover:bg-gray-200'}`}>Redoblona</button>
+              </div>
+              <div className="space-y-3">
+                <div>
+                  <label className="text-sm font-medium text-black">Número (2-4 cifras)</label>
+                  <input ref={numberInputRef} onKeyDown={handleKeyDown} type="number" value={number} onChange={e => setNumber(e.target.value.slice(0,4))} className="mt-1 w-full p-2 border rounded-md focus:ring-blue-500 focus:border-blue-500"/>
+                </div>
+                <div>
+                  <label className="text-sm font-medium text-black">Posición (ej: 1, 1-10)</label>
+                  <input ref={positionInputRef} onKeyDown={handleKeyDown} type="text" value={position} onChange={e => setPosition(e.target.value)} className="mt-1 w-full p-2 border rounded-md focus:ring-blue-500 focus:border-blue-500"/>
+                </div>
+                <div>
+                  <label className="text-sm font-medium text-black">Importe</label>
+                  <input ref={amountInputRef} onKeyDown={handleKeyDown} type="number" value={amount} onChange={e => setAmount(e.target.value)} className="mt-1 w-full p-2 border rounded-md focus:ring-blue-500 focus:border-blue-500"/>
+                </div>
+                {betType === BetType.REDOBLONA && (
+                  <div className="flex items-center">
+                    <input type="checkbox" id="porAfuera" checked={isRedoblonaOutside} onChange={e => setIsRedoblonaOutside(e.target.checked)} className="h-4 w-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500"/>
+                    <label htmlFor="porAfuera" className="ml-2 block text-sm text-black">Por Afuera</label>
+                  </div>
+                )}
+              </div>
+              <button onClick={handleAddBet} className="mt-4 w-full bg-blue-600 text-white py-2 rounded-md hover:bg-blue-700 transition font-semibold">
+                Agregar Apuesta
+              </button>
+              <div className="mt-4 border-t pt-4 flex-grow flex flex-col">
+                <h3 className="font-bold">Apuestas Pendientes</h3>
+                <div className="bg-gray-50 border rounded-md p-2 mt-2 flex-grow min-h-[150px] overflow-y-auto">
+                  {currentBets.length === 0 ? (
+                    <p className="text-black text-center pt-10">No hay apuestas cargadas</p>
+                  ) : (
+                    <ul className="divide-y">
+                      {currentBets.map((bet, index) => (
+                        <li key={bet.id} className="py-1 px-2 flex justify-between items-center text-sm text-black">
+                          <span>{bet.number} @ {bet.position}</span>
+                          <span className="font-mono">${parseFloat(bet.amount.toString()).toFixed(2)}</span>
+                          <button onClick={() => setCurrentBets(p => p.filter(b => b.id !== bet.id))} className="text-red-500 hover:text-red-700">x</button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+              <div className="mt-4 text-sm space-y-1">
+                  <div className="flex justify-between"><span>Subtotal Jugada:</span> <span className="font-mono font-semibold">${subtotal.toFixed(2)}</span></div>
+                  <div className="flex justify-between"><span>Loterías Seleccionadas:</span> <span className="font-mono font-semibold">x{totalLotteriesSelected}</span></div>
+                  <div className="flex justify-between text-lg font-bold border-t pt-1"><span>TOTAL:</span> <span className="font-mono">${totalAmount.toFixed(2)}</span></div>
+              </div>
+              <div className="mt-4 grid grid-cols-2 gap-2">
+                  <button onClick={handleRepeatLast} className="bg-gray-500 text-white py-2 rounded-md hover:bg-gray-600 transition font-semibold flex items-center justify-center gap-2">
+                      <RepeatIcon /> Repetir
+                  </button>
+                  <button onClick={handleFinalize} className="col-span-1 bg-green-600 text-white py-2 rounded-md hover:bg-green-700 transition font-bold text-lg">
+                      Finalizar
+                  </button>
+              </div>
+            </div>
+          </div>
+        );
+      };
+      
+      // --- From components/ReportsPage.tsx ---
+      const ReportsPage = () => {
+          const { tickets, deleteTicket } = useAppContext();
+          const [view, setView] = useState('movements');
+          const [filterDate, setFilterDate] = useState(new Date().toISOString().split('T')[0]);
+          const [ticketToReplay, setTicketToReplay] = useState(null);
+          
+          const handleDeleteTicket = (ticketId) => {
+              if (window.confirm(`¿Está seguro de que desea eliminar el ticket N° ${formatTicketNumber(ticketId)}? Esta acción no se puede deshacer.`)) {
+                  deleteTicket(ticketId);
+              }
+          };
+          
+          const filteredTickets = useMemo(() => {
+              return tickets
+                  .filter(ticket => formatDateShort(ticket.createdAt).split('/').reverse().join('-') === filterDate)
+                  .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+          }, [tickets, filterDate]);
+          
+          const totalRecaudado = useMemo(() => {
+              return filteredTickets.reduce((sum, ticket) => sum + (ticket.isVoid ? 0 : ticket.totalAmount), 0);
+          }, [filteredTickets]);
+          
+          const totalAciertos = useMemo(() => {
+              return filteredTickets.reduce((sum, ticket) => sum + (ticket.isVoid ? 0 : ticket.winnings), 0);
+          }, [filteredTickets]);
+          
+          const winningTickets = useMemo(() => {
+              return filteredTickets.filter(ticket => !ticket.isVoid && ticket.winnings > 0);
+          }, [filteredTickets]);
+          
+          const MovementsReport = () => (
+              <div>
+                  <div className="mb-4 text-center">
+                      <p className="text-black">Total Recaudado para el {formatDateShort(new Date(filterDate.replace(/-/g, '/')))}</p>
+                      <p className="text-3xl font-bold text-black">{formatCurrency(totalRecaudado)}</p>
+                  </div>
+                  <div className="overflow-x-auto">
+                      <table className="w-full text-sm text-left">
+                          <thead className="bg-gray-200">
+                              <tr>
+                                  <th className="p-2 text-black">Hora</th>
+                                  <th className="p-2 text-black">Ticket</th>
+                                  <th className="p-2 text-black">Apu</th>
+                                  <th className="p-2 text-black">Lot</th>
+                                  <th className="p-2 text-black">Pago</th>
+                                  <th className="p-2 text-right text-black">Importe</th>
+                                  <th className="p-2 text-center text-black">Acciones</th>
+                              </tr>
+                          </thead>
+                          <tbody className="bg-white divide-y">
+                              {filteredTickets.map(ticket => (
+                                  <tr key={ticket.id} className="text-black">
+                                      <td className="p-2 font-mono">{formatTime(ticket.createdAt)}</td>
+                                      <td className="p-2 font-mono">{formatTicketNumber(ticket.id)}</td>
+                                      <td className="p-2">{ticket.bets.length}</td>
+                                      <td className="p-2">{Object.values(ticket.selectedLotteries).flat().length}</td>
+                                      <td className="p-2">{ticket.isPaid ? 'Si' : 'No'}</td>
+                                      <td className="p-2 text-right font-mono">{formatCurrency(ticket.totalAmount)}</td>
+                                      <td className="p-2">
+                                          <div className="flex justify-center items-center gap-2">
+                                              <button onClick={() => setTicketToReplay(ticket)} className="text-blue-600 hover:text-blue-800 disabled:text-gray-300" disabled={ticket.isVoid}><PrintIcon /></button>
+                                              <button onClick={() => handleDeleteTicket(ticket.id)} className="text-red-600 hover:text-red-800"><TrashIcon /></button>
+                                          </div>
+                                      </td>
+                                  </tr>
+                              ))}
+                          </tbody>
+                      </table>
+                       {filteredTickets.length === 0 && <p className="text-center p-4 bg-white text-black">No se encontraron tickets para la fecha seleccionada.</p>}
+                  </div>
+              </div>
+          );
+          
+          const WinningsReport = () => (
+              <div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4 text-center">
+                      <div className="bg-blue-50 p-3 rounded-md">
+                          <p className="text-black">Recaudado Jugadas</p>
+                          <p className="text-2xl font-bold text-black">{formatCurrency(totalRecaudado)}</p>
+                      </div>
+                       <div className="bg-green-50 p-3 rounded-md">
+                          <p className="text-black">Aciertos Jugadas</p>
+                          <p className="text-2xl font-bold text-black">{formatCurrency(totalAciertos)}</p>
+                      </div>
+                  </div>
+                   <div className="overflow-x-auto">
+                      <table className="w-full text-sm text-left">
+                          <thead className="bg-gray-200">
+                              <tr>
+                                  <th className="p-2 text-black">Ticket</th>
+                                  <th className="p-2 text-black">Loterías</th>
+                                  <th className="p-2 text-black">Número</th>
+                                  <th className="p-2 text-black">Posición</th>
+                                  <th className="p-2 text-right text-black">Importe Orig.</th>
+                                  <th className="p-2 text-right text-black">Acierto</th>
+                              </tr>
+                          </thead>
+                          <tbody className="bg-white divide-y">
+                             {winningTickets.map(ticket => (
+                                 <tr key={ticket.id}>
+                                      <td className="p-2 font-mono">{formatTicketNumber(ticket.id)}</td>
+                                      <td className="p-2">{Object.values(ticket.selectedLotteries).flat().join(', ')}</td>
+                                      <td className="p-2 font-bold">{ticket.bets.map(b => formatBetNumber(b.number)).join(', ')}</td>
+                                      <td className="p-2">{ticket.bets.map(b => b.position).join(', ')}</td>
+                                      <td className="p-2 text-right font-mono">{formatCurrency(ticket.totalAmount)}</td>
+                                      <td className="p-2 text-right font-mono font-bold text-black">{formatCurrency(ticket.winnings)}</td>
+                                 </tr>
+                             ))}
+                          </tbody>
+                      </table>
+                       {winningTickets.length === 0 && <p className="text-center p-4 bg-white text-black">No se encontraron aciertos para la fecha seleccionada.</p>}
+                  </div>
+              </div>
+          );
+          
+          return (
+              <div className="bg-white p-4 rounded-lg shadow-md">
+                  {ticketToReplay && <TicketModal ticket={ticketToReplay} onClose={() => setTicketToReplay(null)} />}
+                  <div className="flex flex-col sm:flex-row justify-between items-center mb-4 border-b pb-4 gap-4">
+                      <h2 className="text-xl font-bold text-black">Reportes</h2>
+                      <div className="flex items-center gap-4">
+                          <label htmlFor="filterDate" className="font-medium text-black">Buscar por Fecha:</label>
+                          <input 
+                              type="date" 
+                              id="filterDate" 
+                              value={filterDate} 
+                              onChange={e => setFilterDate(e.target.value)}
+                              className="p-2 border rounded-md"
+                          />
+                      </div>
+                  </div>
+                  <div className="flex border rounded-md mb-4 bg-gray-100 p-1">
+                      <button onClick={() => setView('movements')} className={`flex-1 py-2 rounded-md transition ${view === 'movements' ? 'bg-blue-600 text-white shadow' : 'hover:bg-gray-200'}`}>Movimientos/Ventas</button>
+                      <button onClick={() => setView('winnings')} className={`flex-1 py-2 rounded-md transition ${view === 'winnings' ? 'bg-blue-600 text-white shadow' : 'hover:bg-gray-200'}`}>Aciertos y Pagos</button>
+                  </div>
+                  {view === 'movements' ? <MovementsReport /> : <WinningsReport />}
+              </div>
+          );
+      };
+      
+      // --- From components/ResultsPage.tsx ---
+      const ResultsPage = () => {
+          const { tickets, winningNumbers } = useAppContext();
+          const [filterDate, setFilterDate] = useState(new Date().toISOString().split('T')[0]);
+          
+          const filteredWinningNumbers = useMemo(() => {
+              return winningNumbers.filter(wn => wn.date.startsWith(filterDate.substring(0,4)) && wn.date.endsWith(filterDate.substring(5)));
+          }, [winningNumbers, filterDate]);
+          
+          const filteredTickets = useMemo(() => {
+              return tickets
+                  .filter(ticket => formatDateShort(ticket.createdAt).split('/').reverse().join('-') === filterDate)
+                  .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+          }, [tickets, filterDate]);
+          
+          const detailedHits = useMemo(() => {
+              const hits = [];
+              const winningTickets = filteredTickets.filter(ticket => !ticket.isVoid && ticket.winnings > 0);
+          
+              winningTickets.forEach(ticket => {
+                  ticket.bets.forEach(bet => {
+                      Object.entries(ticket.selectedLotteries).forEach(([drawTime, lotteryIds]) => {
+                          lotteryIds.forEach(lotteryId => {
+                              const winningEntry = filteredWinningNumbers.find(wn => 
+                                  wn.lotteryId === lotteryId &&
+                                  wn.drawTime === drawTime &&
+                                  (bet.number.endsWith(wn.number.slice(-bet.number.length))) &&
+                                  (
+                                      bet.position.includes('-') ? (
+                                          parseInt(wn.position.toString()) >= parseInt(bet.position.split('-')[0]) &&
+                                          parseInt(wn.position.toString()) <= parseInt(bet.position.split('-')[1])
+                                      ) : wn.position === parseInt(bet.position)
+                                  )
+                              );
+          
+                              if (winningEntry) {
+                                  let prize = 0;
+                                  if (bet.number.length === 2) prize = bet.amount * 7;
+                                  if (bet.number.length === 3) prize = bet.amount * 60;
+                                  if (bet.number.length === 4) prize = bet.amount * 350;
+                                  
+                                  if (prize > 0) {
+                                      hits.push({
+                                          ticketId: ticket.id,
+                                          bet: bet,
+                                          drawName: DRAW_TIMES.find(d => d.time === drawTime)?.name || drawTime,
+                                          lotteryId: lotteryId,
+                                          prize: prize,
+                                      });
+                                  }
+                              }
+                          });
+                      });
+                  });
+              });
+              return hits;
+          }, [filteredTickets, filteredWinningNumbers]);
+          
+          const resultsByDraw = useMemo(() => {
+              const grouped = filteredWinningNumbers.reduce((acc, wn) => {
+                  if (!acc[wn.drawTime]) acc[wn.drawTime] = {};
+                  if (!acc[wn.drawTime][wn.lotteryId]) acc[wn.drawTime][wn.lotteryId] = [];
+                  acc[wn.drawTime][wn.lotteryId].push(wn);
+                  return acc;
+              }, {});
+              
+              DRAW_TIMES.forEach(dt => {
+                  if (!grouped[dt.time]) {
+                      grouped[dt.time] = {};
+                  } else {
+                      Object.keys(grouped[dt.time]).forEach(lotteryId => {
+                          grouped[dt.time][lotteryId].sort((a, b) => a.position - b.position);
+                      });
+                  }
+              });
+              return grouped;
+          }, [filteredWinningNumbers]);
+          
+        return (
+          <div className="space-y-6">
+              <div className="bg-white p-4 rounded-lg shadow-md">
+                   <div className="flex flex-col sm:flex-row justify-between items-center mb-4 border-b pb-4 gap-4">
+                      <h2 className="text-xl font-bold text-black">Resultados y Aciertos</h2>
+                      <div className="flex items-center gap-4">
+                          <label htmlFor="filterDate" className="font-medium text-black">Buscar por Fecha:</label>
+                          <input 
+                              type="date" 
+                              id="filterDate" 
+                              value={filterDate} 
+                              onChange={e => setFilterDate(e.target.value)}
+                              className="p-2 border rounded-md"
+                          />
+                      </div>
+                  </div>
+              </div>
+              <div className="bg-white p-4 rounded-lg shadow-md">
+                <div className="flex items-center gap-3 mb-4 border-b pb-2">
+                    <h3 className="text-lg font-bold text-black">Resultados Oficiales - {formatDateShort(new Date(filterDate.replace(/-/g, '/')))}</h3>
+                    <span className="relative flex h-3 w-3">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75"></span>
+                      <span className="relative inline-flex rounded-full h-3 w-3 bg-red-500"></span>
+                    </span>
+                    <span className="text-red-500 text-sm font-semibold">EN VIVO</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
+                  {DRAW_TIMES.map(draw => (
+                    <div key={draw.time} className="border rounded-lg p-3 bg-gray-50">
+                      <h4 className="font-bold border-b pb-1 mb-2">{draw.name} <span className="text-gray-500 font-mono text-sm">({draw.time})</span></h4>
+                      {Object.keys(resultsByDraw[draw.time]).length > 0 ? (
+                        <div className="space-y-4">
+                          {Object.entries(resultsByDraw[draw.time]).map(([lotteryId, winners]) => (
+                            <div key={lotteryId}>
+                              <h5 className="font-semibold text-blue-800 bg-blue-100 px-2 py-1 rounded text-center">{lotteryId}</h5>
+                              <table className="w-full text-xs mt-1">
+                                <tbody>
+                                  {winners.map(winner => (
+                                    <tr key={winner.position} className={`border-b last:border-b-0 ${winner.position === 1 ? 'bg-yellow-100' : ''}`}>
+                                      <td className="py-0.5 px-1 text-gray-600">{winner.position}°</td>
+                                      <td className="py-0.5 px-1 text-right font-mono font-bold text-black">{winner.number}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-xs text-center text-gray-500 pt-4">Sorteo no disponible o pendiente.</p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div className="bg-white p-4 rounded-lg shadow-md">
+                <h3 className="text-lg font-bold text-black mb-4 border-b pb-2">Aciertos de Jugadas</h3>
+                {detailedHits.length > 0 ? (
+                     <div className="overflow-x-auto">
+                        <table className="w-full text-sm text-left">
+                            <thead className="bg-gray-200">
+                                <tr>
+                                    <th className="p-2 text-black">Ticket</th>
+                                    <th className="p-2 text-black">Jugada Ganadora</th>
+                                    <th className="p-2 text-black">Detalle del Acierto</th>
+                                    <th className="p-2 text-right text-black">Premio</th>
+                                </tr>
+                            </thead>
+                            <tbody className="bg-white divide-y">
+                               {detailedHits.map((hit, index) => (
+                                   <tr key={index}>
+                                        <td className="p-2 font-mono">{formatTicketNumber(hit.ticketId)}</td>
+                                        <td className="p-2 font-bold">{`${formatBetNumber(hit.bet.number)} @ ${hit.bet.position}`}</td>
+                                        <td className="p-2 text-xs">{`${hit.drawName} (${hit.lotteryId})`}</td>
+                                        <td className="p-2 text-right font-mono font-bold text-green-600">{formatCurrency(hit.prize)}</td>
+                                   </tr>
+                               ))}
+                            </tbody>
+                        </table>
+                     </div>
+                ) : (
+                     <p className="text-center p-4 text-black">No se encontraron aciertos para la fecha seleccionada.</p>
+                )}
+              </div>
+              <div className="bg-white p-4 rounded-lg shadow-md">
+                <h3 className="text-lg font-bold text-black mb-4 border-b pb-2">Apuestas de Clientes del Día</h3>
+                 {filteredTickets.length > 0 ? (
+                     <div className="overflow-x-auto max-h-96">
+                        <table className="w-full text-sm text-left">
+                            <thead className="bg-gray-200 sticky top-0">
+                                <tr>
+                                    <th className="p-2 text-black">Hora</th>
+                                    <th className="p-2 text-black">Ticket</th>
+                                    <th className="p-2 text-right text-black">Importe</th>
+                                    <th className="p-2 text-black">Estado</th>
+                                </tr>
+                            </thead>
+                            <tbody className="bg-white divide-y">
+                                {filteredTickets.map(ticket => (
+                                    <tr key={ticket.id} className="text-black">
+                                        <td className="p-2 font-mono">{formatTime(ticket.createdAt)}</td>
+                                        <td className="p-2 font-mono">{formatTicketNumber(ticket.id)}</td>
+                                        <td className="p-2 text-right font-mono">{formatCurrency(ticket.totalAmount)}</td>
+                                        <td className="p-2">
+                                            {ticket.winnings > 0 ? 
+                                            <span className="font-semibold text-green-600">Premiado</span> : 
+                                            <span>Normal</span>}
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                     </div>
+                ) : (
+                    <p className="text-center p-4 text-black">No se encontraron apuestas para la fecha seleccionada.</p>
+                )}
+              </div>
+            </div>
+          );
+      };
+
+      // --- From App.tsx ---
+      const App = () => {
+        const [view, setView] = useState('betting');
+        const currentTime = useClock();
+        
+        const currentDraw = useMemo(() => {
+          const now = currentTime;
+          const timeString = now.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+          const nextDraw = DRAW_TIMES.find(draw => draw.time > timeString);
+          if (nextDraw) {
+              const drawIndex = DRAW_TIMES.findIndex(d => d.time === nextDraw.time);
+              return {
+                  name: nextDraw.name,
+                  number: BASE_DRAW_NUMBER + drawIndex,
+                  isFinished: false,
+              };
+          }
+          const lastDraw = DRAW_TIMES[DRAW_TIMES.length - 1];
+          const lastDrawIndex = DRAW_TIMES.length - 1;
+          return {
+              name: `Sorteos Finalizados`,
+              number: BASE_DRAW_NUMBER + lastDrawIndex,
+              isFinished: true,
+          };
+        }, [currentTime]);
+
+        useEffect(() => {
+          if (currentDraw) {
+            document.title = `Quiniela - Sorteo N° ${currentDraw.number} (${currentDraw.name})`;
+          } else {
+            document.title = 'Quiniela Argentina Terminal';
+          }
+        }, [currentDraw]);
+
+        const Header = () => (
+          <header className="bg-blue-900 text-white shadow-md print:hidden">
+            <div className="container mx-auto px-4 py-3 flex justify-between items-center">
+              <div>
+                <h1 className="text-xl md:text-2xl font-bold">Agencia de Quiniela</h1>
+              </div>
+              <div className="text-center text-yellow-300">
+                  <p className="font-semibold">{currentDraw.isFinished ? 'Jornada Finalizada' : 'PRÓXIMO SORTEO'}</p>
+                  <p className="text-sm">{currentDraw.name} - N° {currentDraw.number}</p>
+              </div>
+              <div className="text-right">
+                <p className="font-mono text-lg">{currentTime.toLocaleTimeString()}</p>
+                <p className="text-sm text-blue-300">{formatFullDate(currentTime)}</p>
+              </div>
+            </div>
+            <nav className="bg-blue-800">
+              <div className="container mx-auto px-4 flex">
+                <button onClick={() => setView('betting')} className={`px-4 py-2 text-sm font-medium transition-colors ${view === 'betting' ? 'bg-blue-600 text-white' : 'text-blue-200 hover:bg-blue-700'}`}>
+                  Carga de Apuestas
+                </button>
+                <button onClick={() => setView('reports')} className={`px-4 py-2 text-sm font-medium transition-colors ${view === 'reports' ? 'bg-blue-600 text-white' : 'text-blue-200 hover:bg-blue-700'}`}>
+                  Reportes y Caja
+                </button>
+                <button onClick={() => setView('results')} className={`px-4 py-2 text-sm font-medium transition-colors ${view === 'results' ? 'bg-blue-600 text-white' : 'text-blue-200 hover:bg-blue-700'}`}>
+                  Resultados
+                </button>
+              </div>
+            </nav>
+          </header>
+        );
+
+        const renderView = () => {
+          switch (view) {
+            case 'betting': return <BettingPage />;
+            case 'reports': return <ReportsPage />;
+            case 'results': return <ResultsPage />;
+            default: return <BettingPage />;
+          }
+        }
+
+        return (
+          <AppProvider>
+            <div className="min-h-screen bg-gray-100 font-sans">
+              <Header />
+              <main className="container mx-auto p-2 md:p-4">
+                {renderView()}
+              </main>
+            </div>
+          </AppProvider>
+        );
+      };
+
+      // --- From index.tsx (entry point) ---
+      const rootElement = document.getElementById('root');
+      if (!rootElement) {
+        throw new Error("Could not find root element to mount to");
+      }
+      const root = ReactDOM.createRoot(rootElement);
+      root.render(
+        <React.StrictMode>
+          <App />
+        </React.StrictMode>
+      );
+      
+      // --- END OF COMBINED APPLICATION CODE ---
+    </script>
+  <script type="module" src="/index.tsx"></script>
+</body>
+</html>
